@@ -1,0 +1,42 @@
+{
+	"Name": "paws.fastscroll",
+	"Description": "Faster Mod Settings scrolling, a draggable scrollbar and a jump-to-mod chapters list. Works on Northstar and Ion.",
+	"Version": "1.0.0",
+	"LoadPriority": 10,
+	"RequiredOnClient": false,
+	"ConVars": [
+		{
+			"Name": "paws_fastscroll_wheel_rows",
+			"DefaultValue": "3",
+			"HelpString": "Rows moved per mouse wheel tick in Mod Settings (1 to 15).",
+			"Flags": "ARCHIVE_PLAYERPROFILE"
+		},
+		{
+			"Name": "paws_fastscroll_accel",
+			"DefaultValue": "1",
+			"HelpString": "1 = continuous wheel spinning speeds up (up to x4).",
+			"Flags": "ARCHIVE_PLAYERPROFILE"
+		},
+		{
+			"Name": "paws_fastscroll_bar_inset",
+			"DefaultValue": "0",
+			"HelpString": "Moves the scrollbar and chapters left by this many pixels (0 to 800) if there is a gap after the settings.",
+			"Flags": "ARCHIVE_PLAYERPROFILE"
+		},
+		{
+			"Name": "paws_fastscroll_chapters",
+			"DefaultValue": "1",
+			"HelpString": "1 = show the chapters list on the right of Mod Settings.",
+			"Flags": "ARCHIVE_PLAYERPROFILE"
+		}
+	],
+	"Scripts": [
+		{
+			"Path": "ui/paws_fastscroll_settings.nut",
+			"RunOn": "UI",
+			"UICallback": {
+				"Before": "PawsFastScroll_AddModSettings"
+			}
+		}
+	]
+}
