@@ -8,13 +8,13 @@
 		{
 			"Name": "paws_fastscroll_wheel_rows",
 			"DefaultValue": "3",
-			"HelpString": "Rows moved per mouse wheel tick in Mod Settings (1 to 15).",
+			"HelpString": "Rows moved per mouse wheel event in Mod Settings (1 to 30). A notch can be several events on smooth-scrolling mice.",
 			"Flags": "ARCHIVE_PLAYERPROFILE"
 		},
 		{
 			"Name": "paws_fastscroll_accel",
 			"DefaultValue": "1",
-			"HelpString": "1 = continuous wheel spinning speeds up (up to x4).",
+			"HelpString": "1 = continuous wheel spinning speeds up (up to x6).",
 			"Flags": "ARCHIVE_PLAYERPROFILE"
 		},
 		{

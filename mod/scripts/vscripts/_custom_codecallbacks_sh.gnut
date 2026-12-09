@@ -1,0 +1,132 @@
+untyped // paws.fastscroll: added so the wheel forwarder can call a function by name
+
+global function CInputSystem__ProcessPostEvent
+global function AddCallback_InputEvent
+
+// shamelessly stolen from r5sdk
+
+global enum InputEventType
+{
+	IE_ButtonPressed = 0 // m_nData contains a ButtonCode_t
+	IE_ButtonReleased // m_nData contains a ButtonCode_t
+	IE_ButtonDoubleClicked // m_nData contains a ButtonCode_t
+	IE_AnalogValueChanged // m_nData contains an AnalogCode_t, m_nData2 contains the value
+
+	IE_Unknown8 = 8 // Unknown what this is/does, its used in [r5apex.exe+0x297722] and [r5apex.exe+0x297ACD]
+
+	IE_FirstSystemEvent = 100
+	IE_Quit = 100
+	IE_ControllerInserted // m_nData contains the controller ID
+	IE_ControllerUnplugged // m_nData contains the controller ID
+	IE_Close
+	IE_WindowSizeChanged // m_nData contains width, m_nData2 contains height, m_nData3 = 0 if not minimized, 1 if minimized
+	IE_PS_CameraUnplugged // m_nData contains code for type of disconnect.
+	IE_PS_Move_OutOfView // m_nData contains bool (0, 1) for whether the move is now out of view (1) or in view (0)
+
+	IE_FirstUIEvent = 200
+	IE_LocateMouseClick = 200
+	IE_SetCursor
+	IE_KeyTyped
+	IE_KeyCodeTyped
+	IE_InputLanguageChanged
+	IE_IMESetWindow
+	IE_IMEStartComposition
+	IE_IMEComposition
+	IE_IMEEndComposition
+	IE_IMEShowCandidates
+	IE_IMEChangeCandidates
+	IE_IMECloseCandidates
+	IE_IMERecomputeModes
+	IE_OverlayEvent
+
+	IE_FirstVguiEvent = 1000 // Assign ranges for other systems that post user events here
+	IE_FirstAppEvent = 2000
+}
+
+global enum AnalogCode
+{
+	ANALOG_CODE_INVALID = -1,
+	MOUSE_XY = 0, // Invoked when either x or y changes
+	MOUSE_WHEEL,
+
+	JOYSTICK_FIRST_AXIS,
+	JOYSTICK_LAST_AXIS = 25,
+
+	ANALOG_CODE_LAST,
+}
+
+global struct InputEventCallbackStruct
+{
+	int eventType
+	void functionref( int, int, int, int, int ) callbackFunc
+}
+
+struct InputEventItemtruct
+{
+	int nType
+	int nTick
+	int nData
+	int nData2
+	int nData3
+}
+
+struct
+{
+	array<InputEventCallbackStruct> InputEventCallbacks
+} NsCustomCallbacksSH
+
+struct
+{
+	array<InputEventItemtruct> InputEventQueue
+} file
+
+void function CInputSystem__ProcessPostEvent( int nType, int nTick, int nData, int nData2, int nData3 )
+{
+	// printt("CInputSystem__ProcessPostEvent: " + nType + ", " + nTick + ", " + nData + ", " + nData2 + ", " + nData3)
+
+	InputEventItemtruct newEvent
+	newEvent.nType = nType
+	newEvent.nTick = nTick
+	newEvent.nData = nData
+	newEvent.nData2 = nData2
+	newEvent.nData3 = nData3
+
+	file.InputEventQueue.insert( 0, newEvent )
+
+	if ( file.InputEventQueue.len() > 16 )
+		file.InputEventQueue.resize( 16 )
+
+	// paws.fastscroll: the mouse wheel button callbacks drop notches while the wheel keeps spinning, the analog
+	// events don't. Hand them to the Mod Settings scroller (defined in ui/menu_mod_settings.nut, UI VM only).
+	if ( nType == InputEventType.IE_AnalogValueChanged && nData == AnalogCode.MOUSE_WHEEL )
+		PawsFastScroll_ForwardWheel( nData3 )
+
+	foreach ( callbackFunc in NsCustomCallbacksSH.InputEventCallbacks )
+	{
+		if ( callbackFunc.eventType == nType )
+		{
+			callbackFunc.callbackFunc( nType, nTick, nData, nData2, nData3 )
+		}
+	}
+}
+
+void function PawsFastScroll_ForwardWheel( int direction )
+{
+	table root = getroottable()
+	if ( "PawsFastScroll_OnWheel" in root )
+		root[ "PawsFastScroll_OnWheel" ]( direction )
+}
+
+void function AddCallback_InputEvent( int eventType, void functionref( int, int, int, int, int ) callbackFunc )
+{
+	InputEventCallbackStruct callbackStruct
+	callbackStruct.eventType = eventType
+	callbackStruct.callbackFunc = callbackFunc
+
+	NsCustomCallbacksSH.InputEventCallbacks.append( callbackStruct )
+}
+
+array<InputEventItemtruct> function NSGetInputEventQueue()
+{
+	return file.InputEventQueue
+}

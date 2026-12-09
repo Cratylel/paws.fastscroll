@@ -1,5 +1,6 @@
 untyped
 global function AddModSettingsMenu
+global function PawsFastScroll_OnWheel
 global function ModSettings_AddSetting
 global function ModSettings_AddEnumSetting
 global function ModSettings_AddSliderSetting
@@ -29,7 +30,8 @@ const int CHAPTERS_PER_PAGE = 15
 const float FS_TRACK_HEIGHT = 695.0 // keep in sync with FsTrack / FsChapterTrack in mod_settings.menu (1080p units)
 const float FS_LIST_WIDTH = 1220.0 // width of the list frame, keep in sync with LabelDetails / FsListEdge
 const float FS_THUMB_MIN_HEIGHT = 40.0
-const float FS_WHEEL_STREAK_GAP = 0.12 // wheel events closer than this count as one continuous spin
+const float FS_WHEEL_STREAK_GAP = 0.25 // wheel events closer together than this (seconds) count as one continuous spin
+const float FS_WHEEL_RAMP_SECONDS = 0.35 // every this many seconds of continuous spinning adds one more step of speed
 
 enum eEmptySpaceType
 {
@@ -91,10 +93,11 @@ struct
 
 	// paws.fastscroll
 	bool redrawQueued = false
+	bool useAnalogWheel = false
 	array<bool> panelHasEnum
 	float thumbY = 0.0
 	float lastWheelTime = -1000.0
-	int wheelStreak = 0
+	float spinStart = 0.0
 
 	array<var> chapterButtons
 	float chapterThumbY = 0.0
@@ -128,6 +131,11 @@ void function InitModMenu()
 	AddButtonEventHandler( Hud_GetChild( file.menu, "DummyBottom" ), UIE_GET_FOCUS, OnHitDummyBottom )
 
 	file.previousSwitchUpdate = {}
+
+	// paws.fastscroll: Ion has analog wheel events (forwarded by our copy of _custom_codecallbacks_sh.gnut); Northstar
+	// doesn't, so there the wheel button callbacks are used. Never both, or Ion would scroll twice per notch.
+	table root = getroottable()
+	file.useAnalogWheel = "AddCallback_InputEvent" in root
 
 	// ///////////////////////////
 	// BASE NORTHSTAR SETTINGS //
@@ -625,6 +633,18 @@ void function ScrollNow( int offset )
 // wheel
 // //////////////////////////////////////////
 
+// Called by our copy of Ion's input event dispatcher for every analog wheel event. direction > 0 = wheel up.
+void function PawsFastScroll_OnWheel( int direction )
+{
+	if ( uiGlobal.activeMenu != file.menu )
+		return
+
+	if ( direction > 0 )
+		HandleWheel( -1 )
+	else if ( direction < 0 )
+		HandleWheel( 1 )
+}
+
 void function OnWheelUp( var button )
 {
 	HandleWheel( -1 )
@@ -638,17 +658,15 @@ void function OnWheelDown( var button )
 // direction: -1 = up, 1 = down
 void function HandleWheel( int direction )
 {
+	// a spin lasts while events keep arriving; its speed ramps up with time (not event count, which varies by mouse)
 	float now = Time()
-	if ( now >= file.lastWheelTime && now - file.lastWheelTime < FS_WHEEL_STREAK_GAP )
-		file.wheelStreak++
-	else
-		file.wheelStreak = 0
+	if ( now < file.lastWheelTime || now - file.lastWheelTime >= FS_WHEEL_STREAK_GAP )
+		file.spinStart = now
 	file.lastWheelTime = now
 
-	// continuous spinning ramps up to x4
 	int multiplier = 1
 	if ( GetConVarInt( "paws_fastscroll_accel" ) != 0 )
-		multiplier = 1 + minint( file.wheelStreak / 3, 3 )
+		multiplier = 1 + minint( int( ( now - file.spinStart ) / FS_WHEEL_RAMP_SECONDS ), 5 )
 
 	// wheel over the chapters list scrolls the chapters list
 	if ( IsChapterFocused() )
@@ -657,7 +675,7 @@ void function HandleWheel( int direction )
 		return
 	}
 
-	int rows = int( clamp( GetConVarFloat( "paws_fastscroll_wheel_rows" ), 1.0, float( BUTTONS_PER_PAGE ) ) )
+	int rows = int( clamp( GetConVarFloat( "paws_fastscroll_wheel_rows" ), 1.0, 30.0 ) )
 	ScrollTo( file.scrollOffset + direction * rows * multiplier )
 }
 
@@ -732,9 +750,10 @@ void function OnScrollbarDrag( int deltaX, int deltaY )
 // chapters
 // //////////////////////////////////////////
 
+// Only counts when the chapters can actually scroll, so a short chapters list never steals the wheel from the settings.
 bool function IsChapterFocused()
 {
-	return file.chapterButtons.contains( GetFocus() )
+	return file.chapterIndices.len() > CHAPTERS_PER_PAGE && file.chapterButtons.contains( GetFocus() )
 }
 
 string function GetChapterLabel( int chapter )
@@ -888,6 +907,33 @@ void function OnChapterClicked( var button )
 	file.scrollOffset = minint( maxint( file.chapterIndices[ chapter ] - 1, 0 ), FsMaxScrollOffset() )
 	file.forcedChapter = chapter
 	RefreshAll()
+
+	// the clicked button would keep the focus (and with it the mouse wheel) until something else is hovered
+	FocusFirstListControl()
+}
+
+void function FocusFirstListControl()
+{
+	for ( int i = 0; i < file.modPanels.len(); i++ )
+	{
+		var panel = file.modPanels[ i ]
+		if ( !Hud_IsVisible( panel ) || !Hud_IsEnabled( panel ) )
+			continue
+
+		string name = ""
+		if ( Hud_IsVisible( Hud_GetChild( panel, "Slider" ) ) )
+			name = "Slider"
+		else if ( Hud_IsVisible( Hud_GetChild( panel, "EnumSelectButton" ) ) )
+			name = "EnumSelectButton"
+		else if ( Hud_IsVisible( Hud_GetChild( panel, "OpenCustomMenu" ) ) )
+			name = "OpenCustomMenu"
+
+		if ( name != "" )
+		{
+			Hud_SetFocused( Hud_GetChild( panel, name ) )
+			return
+		}
+	}
 }
 
 // Position the scrollbar along the row (FsListEdge width) and fit the chapters panel between it and the screen edge.
@@ -1232,12 +1278,16 @@ void function OnModMenuOpened()
 		file.filterText = ""
 		file.chapterOffset = 0
 		file.forcedChapter = -1
-		file.wheelStreak = 0
+		file.spinStart = 0.0
+		file.lastWheelTime = -1000.0
 
 		// paws.fastscroll: wheel buttons exist on both Northstar and Ion (Ion's own menu used them until its
 		// analog-event rewrite, and that API doesn't exist on Northstar), so use them everywhere
-		RegisterButtonPressedCallback( MOUSE_WHEEL_UP, OnWheelUp )
-		RegisterButtonPressedCallback( MOUSE_WHEEL_DOWN, OnWheelDown )
+		if ( !file.useAnalogWheel )
+		{
+			RegisterButtonPressedCallback( MOUSE_WHEEL_UP, OnWheelUp )
+			RegisterButtonPressedCallback( MOUSE_WHEEL_DOWN, OnWheelDown )
+		}
 		RegisterButtonPressedCallback( MOUSE_LEFT, OnClick )
 
 		LayoutChapters()
@@ -1298,8 +1348,11 @@ void function OnFiltersChange()
 
 void function OnModMenuClosed()
 {
-	DeregisterButtonPressedCallback( MOUSE_WHEEL_UP, OnWheelUp )
-	DeregisterButtonPressedCallback( MOUSE_WHEEL_DOWN, OnWheelDown )
+	if ( !file.useAnalogWheel )
+	{
+		DeregisterButtonPressedCallback( MOUSE_WHEEL_UP, OnWheelUp )
+		DeregisterButtonPressedCallback( MOUSE_WHEEL_DOWN, OnWheelDown )
+	}
 	DeregisterButtonPressedCallback( MOUSE_LEFT, OnClick )
 
 	file.scrollOffset = 0

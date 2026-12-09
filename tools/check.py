@@ -25,6 +25,8 @@ UPSTREAM_GLOBALS = {
     "AddConVarSetting", "AddConVarSettingEnum", "AddConVarSettingSlider", "AddModSettingsButton", "AddModTitle",
     "AddModCategory",
 }
+# the only addition: called by our copy of Ion's input dispatcher with wheel events
+EXTRA_GLOBALS = {"PawsFastScroll_OnWheel"}
 # Functions of the old scrollbar/scrolling code that were deliberately replaced.
 REMOVED = {
     "UpdateMouseDeltaBuffer", "FlushMouseDeltaBuffer", "SliderBarUpdate", "UpdateListSliderHeight",
@@ -94,7 +96,7 @@ def main():
 
     # public API
     exported = set(re.findall(r"^global function (\w+)", lex, re.M))
-    check(exported == UPSTREAM_GLOBALS, f"global functions differ from upstream: +{sorted(exported - UPSTREAM_GLOBALS)} -{sorted(UPSTREAM_GLOBALS - exported)}")
+    check(exported == UPSTREAM_GLOBALS | EXTRA_GLOBALS, f"global functions differ from upstream: +{sorted(exported - UPSTREAM_GLOBALS - EXTRA_GLOBALS)} -{sorted((UPSTREAM_GLOBALS | EXTRA_GLOBALS) - exported)}")
     check(exported <= defined, f"exported but not defined: {sorted(exported - defined)}")
 
     # removed code must really be gone
@@ -105,7 +107,7 @@ def main():
     # Ion-only symbols would stop the file compiling on Northstar
     check(not ION_ONLY.search(lex), "Ion-only symbol used outside a string literal")
     check(not re.search(r"\bION\b|#if", lex), "no launcher-specific preprocessing should be needed")
-    check("getroottable" not in lex and "AnalogCode" not in source.replace("//", ""), "no dynamic/Ion-only wheel hooks")
+    check("AnalogCode" not in strip_comments(source) and "root[" not in lex, "no Ion-only enums or dynamic calls in the menu script")
 
     # every UI element the script looks up exists
     menu_text, res_text = MENU.read_text(), RES.read_text()
@@ -142,6 +144,12 @@ def main():
         missing = upstream_defs - defined
         check(missing <= REMOVED | {"UpdateList"} or not missing - REMOVED,
               f"upstream functions missing here and not listed as removed: {sorted(missing - REMOVED)}")
+        installed = (Path(args.upstream) / "scripts/vscripts/_custom_codecallbacks_sh.gnut").read_text()
+        ours = (ROOT / "mod/scripts/vscripts/_custom_codecallbacks_sh.gnut").read_text()
+        stripped = re.sub(r"untyped[^\n]*\n\n", "", ours, count=1)
+        stripped = re.sub(r"\t// paws\.fastscroll:.*?PawsFastScroll_ForwardWheel\( nData3 \)\n\n", "", stripped, flags=re.S)
+        stripped = re.sub(r"void function PawsFastScroll_ForwardWheel.*?\n}\n\n", "", stripped, flags=re.S)
+        check(stripped == installed, "_custom_codecallbacks_sh.gnut differs from the installed one by more than our forwarder")
         for relative in ("resource/ui/menus/panels/mod_setting.res",):
             check((Path(args.upstream) / relative).read_text() == (ROOT / "mod" / relative).read_text(),
                   f"{relative} differs from the installed client (it is meant to be an unmodified copy)")
